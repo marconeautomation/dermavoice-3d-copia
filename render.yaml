@@ -1,0 +1,98 @@
+# DermaVoice 3D/4D — backend FastAPI no Render (plano free, demonstração).
+#
+# Como usar: ver DEPLOY-DEMO.md (passo a passo). Resumo: no Render,
+# "New +" > "Blueprint", conectar o repositório e este arquivo é lido
+# da raiz. As variáveis com `sync: false` são pedidas na tela do
+# Render e NUNCA ficam neste arquivo (segredo não entra no repo).
+#
+# Limitações do free: o serviço dorme após ~15 min sem tráfego e a
+# primeira requisição depois disso demora ~1 min (acordar + subir o
+# Python); 512 MB RAM / 0,1 CPU e 750 h/mês por workspace. Para
+# comercializar, subir para um plano pago (ver DEPLOY-DEMO.md).
+#
+# ATENÇÃO (varredura nº 5): --proxy-headers SEM --forwarded-allow-ips
+# (decisão registrada: nunca trust-all) faz o uvicorn só confiar no
+# X-Forwarded-For vindo de 127.0.0.1. Atrás do proxy do Render, o IP
+# visto pelo app tende a ser o do proxy, ou seja, o rate limit por IP
+# (600/min global, 120/min escrita) e o teto de tentativas de voz
+# (10/min) podem virar um balde ÚNICO compartilhado por todos os
+# usuários da demo. Confirmar no primeiro deploy; se confirmado,
+# decidir (Marcone) entre confiar no proxy do Render ou ajustar os
+# limites — não afrouxar sem registrar a decisão no AGENTS.md.
+# Débito conhecido: requirements.txt inclui pytest, então o build de
+# produção instala a suíte de testes junto (separar requirements-dev
+# antes da produção paga).
+
+services:
+  - type: web
+    name: dermavoice-backend
+    runtime: python
+    plan: free
+    # Perto do Supabase atual (us-east-1) para reduzir a latência.
+    region: virginia
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # Sem --reload (produção/demo). --proxy-headers conforme decisão
+    # registrada no AGENTS.md (nunca trust-all: sem
+    # --forwarded-allow-ips="*"). --ws-max-size limita o frame do
+    # WebSocket de voz (o app já limita o áudio a 64 KiB; 1 MiB dá
+    # folga para a mensagem de autenticação). 1 worker: os limites
+    # de voz/rate limit são em memória por processo.
+    startCommand: >-
+      uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
+      --proxy-headers --ws-max-size 1048576
+    healthCheckPath: /health
+    envVars:
+      # Versão do Python fixada (backend exige 3.11+).
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      # ENV=prod fecha /docs e exige as variáveis obrigatórias na
+      # inicialização (falha clara em vez de subir quebrado).
+      - key: ENV
+        value: prod
+      - key: GEMINI_LIVE_MODEL
+        value: gemini-3.1-flash-live-preview
+      # --- Preencher na tela do Render (sync: false = sem valor aqui)
+      # SUPABASE_URL: só a origem https (ex.: https://<ref>.supabase.co)
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      # service_role: só no backend, nunca no frontend.
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # Chave do Gemini (voz ao vivo + embeddings). Só no backend.
+      - key: GEMINI_API_KEY
+        sync: false
+      # MESMA chave do backend/.env local (trocar quebra a detecção
+      # de duplicidade dos hashes de CPF já gravados). Mín. 32 chars.
+      - key: CPF_HMAC_KEY
+        sync: false
+      - key: CPF_HMAC_KEY_VERSION
+        value: "1"
+      # Origem pública do frontend na Vercel, sem barra no final
+      # (ex.: https://dermavoice-demo.vercel.app). Na primeira
+      # publicação, antes de a Vercel existir, pode usar um
+      # placeholder https://placeholder.invalid e corrigir depois
+      # (ver DEPLOY-DEMO.md, ordem dos passos).
+      - key: FRONTEND_URL
+        sync: false
+      # Hosts extras do TrustedHost, separados por vírgula. O host
+      # público deste serviço (<nome>.onrender.com) já é liberado
+      # automaticamente via RENDER_EXTERNAL_HOSTNAME; só preencha se
+      # usar domínio próprio para a API. Pode deixar vazio.
+      - key: ALLOWED_HOSTS
+        sync: false
+      # Comercialização: e-mails do dono da plataforma (acesso à
+      # tela /admin de assinaturas; separados por vírgula). Vazio =
+      # ninguém é admin (fail-closed). Preencher com o e-mail de
+      # login do Marcone no sistema.
+      - key: PLATFORM_ADMIN_EMAILS
+        sync: false
+      # Limite padrão de minutos de voz/mês por clínica (custo
+      # Gemini); ajustável por clínica na tela /admin.
+      - key: VOICE_MONTHLY_MINUTES
+        value: "300"
+      # Contato exibido à clínica suspensa (opcional).
+      - key: SUPPORT_CONTACT
+        sync: false

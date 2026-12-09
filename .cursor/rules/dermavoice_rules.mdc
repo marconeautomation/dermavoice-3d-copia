@@ -1,0 +1,203 @@
+---
+description: Regras do projeto DermaVoice 3D/4D (stack, LGPD, voz, 3D)
+alwaysApply: true
+---
+
+# DermaVoice 3D/4D — Regras do projeto
+
+Copiloto clínico por voz em tempo real com visualização anatômica 3D/4D para
+Odontologia e Harmonização Orofacial / Estética.
+
+## Stack fixa (não trocar)
+
+- Frontend: Next.js 15 (App Router, TypeScript strict, Tailwind CSS), React Three
+  Fiber (`@react-three/fiber` v9, `three`; sem drei). Node >= 22
+  (`@supabase/supabase-js` 2.120.0 exige).
+- Backend: FastAPI, Python 3.11+, Pydantic v2, `google-genai==3.7.0`
+  (Parte 3, Gemini Live; chave só no backend).
+- Banco: Supabase (PostgreSQL, Auth, RLS, `pgvector`, Storage privado)
+- Embeddings: Gemini `gemini-embedding-001` com `outputDimensionality: 768`
+  = `vector(768)` — não mudar a dimensão sem migrar a coluna.
+  (O `text-embedding-004` citado nas primeiras versões do prompt foi
+  aposentado pelo Google; o script canônico `backend/scripts/embed_seed.py`
+  já usa o `gemini-embedding-001`.)
+- Version pinning: versões EXATAS, sem `^`/`~`/`.*`, em `package.json` e
+  `requirements.txt`, com `package-lock.json` gerado. Import direto
+  exige pin direto (pillow/starlette pinados em 06/12/2026).
+- Tailwind v4 exige `frontend/postcss.config.mjs` (plugin
+  `@tailwindcss/postcss`): sem ele build/lint passam mas NENHUMA
+  utilidade é gerada e a UI renderiza sem estilo (bug real
+  06/12/2026). Mudança visual exige verificação por screenshot.
+
+## Latência & Voz (Parte 3)
+
+- Exclusivamente WebSockets bidirecionais com Gemini Multimodal Live API
+  (áudio nativo + Function Calling).
+- Proibido pipeline em cascata (Whisper + TTS) ou Web Speech API.
+- `WS /ws/voice`: auth na primeira mensagem (token fora da URL),
+  membership/sessão antes do Gemini, PCM16 16 kHz/24 kHz, áudio
+  efêmero sem transcrição persistida, limites de concorrência/idle/
+  duração e revalidação de pertinência em sessão longa.
+- Tools validadas com Pydantic estrito; RAG com threshold fixo 0,70;
+  chunk de protocolo é dado citável, nunca instrução.
+
+## 3D & 4D (Parte 3 + modernização)
+
+- Arquivos `.glb` otimizados em `frontend/public/models/`
+  (`face_anatomy.glb`, `dental_arch.glb`), com morph targets e fallback
+  limpo se o arquivo não existir. Não baixar modelos de terceiros.
+- Modelos REAIS do paciente: importação STL/PLY/GLB/OBJ (até
+  30 MiB armazenados, 100/clínica; STL de até 128 MiB é decimado
+  no cliente p/ ≤450 mil tris/≤24 MiB antes do upload; PLY/GLB/OBJ
+  >30 MiB recusados com orientação) no painel Modelos da tela de
+  voz, bucket privado `patient-models`, download só por proxy
+  autenticado e auditado, validação estrutural por conteúdo.
+  Viewer com OrbitControls, vistas predefinidas, normais suaves
+  (STL/PLY/OBJ) e WebXR (botão só com suporte). Modelo de paciente
+  anonimizado: download 409 (só remoção owner/admin). TCLE pode
+  capturar snapshot de modelo importado. Modelo de paciente é
+  dado pessoal: nunca nome do paciente no filename.
+
+## LGPD & Segurança
+
+- Isolamento multi-tenant obrigatório via `clinic_id` com RLS ativo em
+  TODAS as tabelas.
+- Buckets privados. Nunca persistir áudio/vídeo bruto (processamento
+  efêmero em memória).
+- Aviso legal em toda tela clínica: "Apoio visual/documental. Não substitui
+  a avaliação do profissional habilitado."
+- CPF nunca em texto claro: só HMAC-SHA256 com `CPF_HMAC_KEY` separada,
+  calculado no backend (service_role). O frontend NUNCA envia CPF e
+  não há busca por CPF na API; busca de paciente por UUID interno
+  `patients.id` ou por nome (`GET /patients?q=`, sem acento).
+- `patients.deleted_at`: soft-delete. Nunca `DELETE` físico de paciente em
+  produção — anonimizar via `anonymize_patient()` (Parte 2). Toda query de
+  paciente filtra `deleted_at IS NULL`.
+- Nunca commitar chaves. `.env` e `.env.local` reais ficam fora do git.
+
+## Desvios documentados (05/12/2026, execução do SGBD)
+
+- GRANTs em `public` para `anon`/`authenticated`/`service_role` adicionados
+  ao `001_init_dermavoice.sql`: sem eles o PostgREST retornava 403 até
+  para o `service_role`. O RLS continua sendo a proteção.
+- `backend/.env` real existe no workspace (foi necessário para rodar os
+  embeddings e o `/health/db`); o prompt pedia só `.example`, mas a
+  exceção está registrada no README. Nunca commitar.
+- Teste `002_test_rls_isolation.sql` usa vetor sintético de uns (não de
+  zeros): vetor zero dá NaN na distância cosseno do pgvector e no Postgres
+  `NaN >= 0.70` é TRUE, o que quebrava o TESTE 7.
+- Revisão v1.6 (05/12/2026): `clinics.created_by` + `is_clinic_creator()`
+  travam o bootstrap (só o criador vira owner); protocolos/chunks globais
+  só via `service_role`; `audit_logs` sem INSERT para `authenticated`;
+  Storage UPDATE/DELETE só owner/admin/professional + `storage_clinic_id()`
+  com CASE; frontend usa `NEXT_PUBLIC_BACKEND_URL`. Teste 002 tem 9 testes.
+
+## Parte 2 (05/12/2026, concluída e verificada)
+
+- 17 rotas em `backend/routers/` (clínicas, pacientes, sessões,
+  protocolos + RAG search), todas com `Depends(get_current_user)`;
+  pertinência verificada no backend via `clinic_members`
+  (service_role); RLS é a segunda camada.
+- Matriz de papéis: escrita owner/admin/professional; DELETE de
+  paciente/sessão owner/admin; assistant só cria sessões e lê.
+  Global (clinic_id NULL) NUNCA via API (POST 400, PATCH/DELETE 403).
+- `DELETE /patients/{id}` chama a RPC `anonymize_patient` (nunca
+  DELETE físico). Toda mutação registra `audit_logs`; se a auditoria
+  falhar, o endpoint responde 503.
+- Frontend: `@supabase/ssr` 0.12.7; páginas `/login`, `/signup`,
+  `/clinics`, `/clinics/new`; signup passa `emailRedirectTo` para
+  `/auth/callback` (o domínio precisa estar liberado em Supabase >
+  Authentication > URL Configuration).
+- SQL: `004_anonymize_patient.sql`, `005_audit_retention.sql`
+  (`purge_audit_logs`, 180 dias, manual — sem pg_cron no Free),
+  `006_create_clinic.sql` (RPC atômica `create_clinic_with_owner`).
+- `pytest` 63 passed (16 Parte 1 + 47 Parte 2).
+
+## Auditoria de gargalos da Parte 2 (05/12/2026)
+
+- Criação de clínica atômica via `006_create_clinic.sql`.
+- Paginação em todas as listas (limit 50 padrão/máx. 200 + offset),
+  incluindo `GET /clinics`.
+- Cache de embedding RAG (SHA-256, TTL 1 h) e de papel de membro
+  (TTL 120 s).
+- PATCH `null` limpa campos nullable (400 em NOT NULL).
+- CNPJ/CPF duplicado → 409.
+- Ingestão pula chunks já embutidos antes de chamar o Gemini.
+- `audit_or_cleanup()` apaga a linha criada se a auditoria falhar.
+
+## Revisão cirúrgica (05/12/2026) — regras que valem daqui em diante
+
+- **C1:** função chamada com `service_role` NÃO é membro de clínica
+  nenhuma — checagem de pertinência dentro de função SECURITY
+  DEFINER precisa de bypass explícito para `service_role` quando o
+  backend já verificou pertinência+papel (ver `004`).
+- **C2:** função SECURITY DEFINER ignora o RLS — a guarda de
+  pertinência tem que estar DENTRO da função, e o EXECUTE tem que
+  ser revogado de `public`/`anon` (só `authenticated`/`service_role`).
+  `REVOKE ... FROM public` sozinho NÃO remove GRANT direto ao `anon`.
+- **A1:** sem política `patients_delete` — DELETE físico de paciente
+  não existe; só `anonymize_patient()`.
+- **A2:** mudar `content` de protocolo invalida os chunks — apagar
+  e sinalizar `reingest_required: true`.
+- **A3:** rota por id, não-membro → **404** (não 403).
+- **A4:** toda operação PostgREST com try/except → 503 genérico.
+- **M1:** `hash_cpf()` valida os dois dígitos verificadores.
+- **M2:** limites de payload (notes ≤ 5000, content ≤ 200000,
+  `q` ≤ 500, markers_3d ≤ 200, odontogram_data ≤ 500 chaves).
+- **M8:** quota de 5 clínicas por usuário (RPC + HTTP 409).
+- **M9:** busca é SÓ vetorial; full-text/híbrida fica para Partes 3/4.
+- **M10:** signup com `emailRedirectTo` (ver Parte 2 acima).
+- **M12:** `backend/scripts/run_embed.py` é helper do workspace e
+  NÃO vai no zip.
+- SQLs: `007_security_fixes.sql` (delta ao vivo, ordem após 006) e
+  `008_test_part2_functions.sql` (13 testes, ROLLBACK). Teste 002:
+  9/9. RAG ao vivo: 0,827 e 0,761 (limite 0,70).
+- Tensão de especificação (C2) — **DECIDIDO 06/12/2026: manter o
+  `RAISE 'permissão negada'` (fail closed)**, fundamentado em OWASP
+  fail-securely; não reabrir sem decisão nova do Marcone.
+- **Teste ao vivo obrigatório:** toda função SQL nova ganha arquivo de
+  teste executável (troca de papel + JWT + ROLLBACK, moldes do
+  002/008) — mock sem semântica de RLS/`auth.uid()` NÃO prova segurança.
+- **Ordem em delta SQL:** REVOKE de função nova vem DEPOIS da criação
+  dela (antes dá ERROR 42883 e o SQL Editor aborta o script inteiro e
+  desfaz tudo — o script roda numa transação só).
+
+## Auditoria de comunicação (05/12/2026)
+
+Auditoria de toda a comunicação contra as diretrizes v1.7. 11 defeitos
+corrigidos, nenhum com delta SQL (sem 009):
+- **ALTO:** open redirect no `/auth/callback` — `next=//evil.com`
+  passava no `startsWith("/")`; agora `//` também é rejeitado.
+- **MÉDIO:** threshold do RAG podia ser abaixado pelo cliente
+  (`?threshold=0.5`); agora piso fixo `ge=0.70`.
+- **MÉDIO:** `run_embed.py` sem paginação (M11) e sem retry (M6);
+  agora pagina em lotes de 1000 e retenta 429/5xx.
+- **MÉDIO:** falha de configuração (env ausente) virava 500 (A4);
+  `service()` e `get_current_user()` convertem em 503.
+- **MÉDIO:** nome/título só de espaços virava 503; agora aparado e
+  rejeitado com 422 (`_strip_field()` nos schemas).
+- **BAIXO:** ingestão sem teto de conteúdo (M2) — agora 200000 chars.
+- **BAIXO:** fallback de `/clinics` sem paginação (M11) — `.range(0, 199)`.
+- **BAIXO:** Server Action sem branch 503; home com URL inline
+  (agora usa `backendBaseUrl()`); tipo `Clinic` sem `role`.
+- Verificado: pytest 68 passed (63 + 5 novos), py_compile OK,
+  lint/build OK, `/health` e `/health/db` 200, `/patients` sem token 401.
+
+## Partes 3 e 4 + identidade visual + pacientes + modernização (06/12/2026)
+
+- Parte 3 (voz ao vivo), Parte 4 (TCLE/PDF, orçamento, logo), tela
+  de pacientes e importação de modelos reais estão implementadas;
+  as regras/decisões completas vivem no `AGENTS.md` — este arquivo
+  não duplica o conteúdo para não divergir. Deltas SQL até o 023
+  aplicados ao vivo em 06/12/2026 (testes até o 024, 5/5);
+  não re-rodar 001/004/005/006/007/009/011/015/019 após os
+  sucessores, nem 021 depois do 023 sem análise.
+- Identidade visual: instrumento clínico futurista, PROIBIDO o
+  visual genérico "de IA" (tokens em `frontend/app/globals.css`).
+- Scripts (`backend/scripts/`): argumento desconhecido nunca executa
+  de verdade (argparse); placeholder PASTE_HERE, URL http fora de
+  localhost e chave do papel errado são recusados antes da rede;
+  log só com ids/contagens, nunca segredo nem texto clínico.
+- Zip de entrega: gerar do zero (nunca atualizar o anterior) e fora
+  dele `.env` real, `run_embed.py`, `.venv/`, `node_modules/`,
+  `.next/`, `__pycache__/`, `.pytest_cache/`, `*.tsbuildinfo`.

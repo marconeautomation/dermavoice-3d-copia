@@ -1,0 +1,41 @@
+# Segredos: .env real nunca entra no git nem no zip de entrega.
+# (.env.* cobre .env.local/.env.production etc.; os .example ficam.)
+.env
+.env.*
+!.env.example
+!.env.local.example
+# Helper só do workspace do agente (M12): aponta para caminho
+# absoluto local, não funciona no PC nem no GitHub — fora do git
+# e do zip (o canônico no PC é embed_seed.py).
+backend/scripts/run_embed.py
+# Link local da Vercel CLI (IDs do projeto; não commitar)
+.vercel/
+# Ambientes e dependências instaladas
+.venv/
+venv/
+node_modules/
+# Artefatos de build/teste (regeneráveis; fora do git e do zip)
+.next/
+out/
+coverage/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+*.log
+# Modelos 3D baixados/importados p/ teste (dado pessoal se for de
+# paciente; nunca commitar). Exceção: os .glb anatômicos genéricos
+# licenciados em frontend/public/models/ são do produto.
+*.stl
+*.ply
+*.obj
+*.glb
+!frontend/public/models/*.glb
+# Pacote de entrega e dumps de banco (dado pessoal; fora do git)
+*.zip
+*.dump
+*.backup
+# Sistema operacional
+.DS_Store
+Thumbs.db
+Desktop.ini
